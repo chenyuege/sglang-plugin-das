@@ -45,6 +45,8 @@ description: 设计或开发 SGLang 在 HCU 上的新增融合、后端、专项
 
 ## 实践补充
 
+MiniMax M4 的稀疏注意力开发按 [MSA2 验证记录](../../docs/hcu-sglang-development.md#2026-12-13-minimax-m4-msa2) 区分文件和 NMZ 传输。逐项核对选块、同一份量化数据上的参考输出、请求释放和预取完成状态。提交结果时标明目标端存储类型。
+
 V3 实践要点：按官方 is_record 支持 msgspec/dataclass 输入，额外选项不能补写冻结 seed；已存在的具名 resolution seam 优先于旧私有方法 Hook。Python 启动兼容层不导入 vendor/torch，真实 HIP 能力与框架合成语义分开。见 [实践手册](../../docs/v3-runtime-validation.md)。
 
 ## 升级中的能力取舍

@@ -15,6 +15,7 @@
 - [2026-11-02：DAS 分支逻辑对齐](#das-分支逻辑对齐2026-11-02)
 - [2026-12-11 MiniMax 多 tokenizer worker 初始化插件](#2026-12-11-minimax-多-tokenizer-worker-初始化插件)
 - [2026-12-12 MiniMax HiSparse 的 FP8 验证尾部寻址](#2026-12-12-minimax-hisparse-的-fp8-验证尾部寻址)
+- [2026-12-13 MiniMax M4 MSA2](#2026-12-13-minimax-m4-msa2)
 - [附录：布局、操作方式与汇总](#附录布局操作方式与汇总)
 
 两份早期独立开发记录已全文收录。历史结果不代表当前代码已重新验证。
@@ -2763,3 +2764,27 @@ Mooncake KV。切换按头换入可以减少一次缺页时无关头的数据搬
 在真实 Mooncake 链路上，固定模型、缓存条件和请求序列，分别验证默认窗口与短窗口。
 两组均完成确定性回复回归和定长请求。短窗口下每轮接受的 token 减少，逐请求生成速度下降，
 因此默认保留原验证宽度。其他可选宽度只完成组件回归。合并后的完整插件还需全量精度评估。
+
+## 2026-12-13 MiniMax M4 MSA2
+
+插件在 SGLang 0.5.23 上增加独立的 `hcu_minimax_m4` 入口。显式选择后，`ATTENTION_BACKENDS["hcu_msa2"]` 创建带请求状态的后端，供 [三层示例](../examples/minimax_m4_msa2.py) 调用。保留运行环境原有的 `SGLANG_PLUGINS` 值即可回退。未选择 M4 时不会导入 NMZ 扩展或改写其他后端。
+
+按 [M4 技术报告](https://github.com/MiniMax-AI/MiniMax-M4/blob/main/docs/MiniMax_M4_Technical_Report.pdf) 第 2.1 节的公式 1 至 6 实现共享 KV、压缩索引与前瞻。每个查询头使用 256 维键，前 64 维旋转，后 192 维兼作值。16 个索引头共享一套块选择。每四个索引键用可学习向量做加权汇聚，每个 16 token 块取跨头和窗口的最大分数。默认在 128 个名额内保留首块和含当前块的两个局部块。局部宽度和 RoPE 基数可配。前两层使用自身输入，此后在第 n−2 层注意力残差之后、前馈之前，用目标层参数提前选块。只压缩完整窗口，未完成窗口一定在必选的当前块内。
+
+参照 [MFlashKV 维护者的接口说明](https://github.com/MiniMax-AI/MFlashKV/issues/13#issuecomment-7579149478)，`PagePool` 分配和回收物理页，`LayerPages` 按请求和层保存映射、未满页、常驻首尾和 LRU。完整块按单位缩放转成 E4M3FN，正好 4096 字节。预取对位置间的历史页去重，完成后才交付给注意力。FlashMLA 的通用接口负责块到 token 的展开，PyTorch 执行带因果掩码的稀疏注意力。文件后端用独立线程预读，NMZ 通过可选的 [_msa2_nmz 扩展](../hcu_sglang/layers/attention/msa2/nmz.cpp) 在 HIP 流上分开提交和完成。单链路有新批次竞争时先完成前批次。调用方负责向 `NMZTransport` 提供保留区间、目标端信息和连接确认，退出时释放请求并关闭传输。出现 I/O 错误需中止相应的前向计算。
+
+### 使用与验证
+
+需安装当前插件、上述版本的 SGLang、包含 `flash_mla.msa_interface` 的 FlashMLA 和匹配的 HCU adapter。独立文件示例直接运行以下命令。接入调用者时在 runner 上提供 `msa2_config` 和 `msa2_pool`，在 `ForwardContext` 内调用 `run_layers`，请求结束调用 `backend.release(req_pool_index)`。
+
+```bash
+export SGLANG_PLUGINS=hcu_minimax_m4
+python examples/minimax_m4_msa2.py --full
+python -m unittest discover -s tests -p test_minimax_m4_msa2.py -v
+```
+
+在 BW1101 gfx938、PyTorch 2.11.0、adapter `d83d04a` 和 FlashMLA `07ceff1` 上完成 8 项专项测试，包括缓存回收、短读失败、批内换序、分段预填充和注意力计算图回放。三层示例使用 64 维合成残差与线性前馈，主分支为 128 个头。第 3 层在 2111 至 2114 token 的四个位置与 CPU 逐块参考选择一致，复用同一 FP8 舍入后的 KV，参考用双精度计算，文件路径最大绝对误差小于 2.19e-7。重启时仅选择 M3.1 可恢复原注册集合。
+
+NMZ 双节点验证使用 MFlashKV `a6664ed`，发起端在 gfx938 上调用原生提交、完成内核，目标端用用户态 RoCE 队列对独立 NVMe 临时文件做直接 I/O。1、5、256、270 页的写后回读逐字节相符。三层示例另写出 396 页、回读 1091 页，9 批预取均完成，四个位置与文件后端的选块和误差一致。目标端共记录写 928 页、读 1623 页、错误 0。真实控制器独占模式和内核态 target 仍待单独验证。
+
+该实现验证 eager EXTEND 和 DECODE 的组件契约。未覆盖官方 M4 权重加载、整模文本生成、全流程图捕获、生产级前缀复用、跨进程预填充与解码交接或吞吐。

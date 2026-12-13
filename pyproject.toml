@@ -13,6 +13,7 @@ license = {file = "LICENSE"}
 [project.entry-points."sglang.srt.plugins"]
 hcu = "hcu_sglang:register"
 hcu_minimax_m31 = "hcu_sglang.models.minimax_m31:register"
+hcu_minimax_m4 = "hcu_sglang.layers.attention.msa2:register"
 
 [project.scripts]
 hcu-sglang-serve = "hcu_sglang.__main__:main"
@@ -26,6 +27,7 @@ include = ["hcu_sglang*"]
 exclude = ["hcu_sglang.__pycache__", "hcu_sglang.*.__pycache__"]
 
 [tool.setuptools.package-data]
+"hcu_sglang.layers.attention.msa2" = ["nmz.cpp"]
 hcu_sglang = ["mem_cache/cpp_utils/*.cpp", "layers/attention/linear/csrc/*", "mem_cache/rust_tree_core/crate/**/*", "mem_cache/rust_tree_core/crate/.gitignore", "jit_overlay/**/*", "models/deepseek/current_v4/hcu_backend/csrc/*", "models/deepseek/current_v4/execution/aiter_intree_configs/**/*"]
 
 [tool.setuptools.exclude-package-data]
