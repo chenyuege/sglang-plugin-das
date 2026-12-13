@@ -18,8 +18,13 @@ class Config:
     heads: int = 128
     index_heads: int = 16
     theta: float = 10000.0
+    stage3: str = "torch"
 
     def __post_init__(self):
+        if self.stage3 not in ("torch", "flashmla"):
+            raise ValueError("stage3 must be torch or flashmla")
+        if self.stage3 == "flashmla" and self.topk > 128:
+            raise ValueError("FlashMLA MSA2 supports up to 128 blocks")
         if not 1 <= self.local < self.topk or self.hot < self.local + 1:
             raise ValueError("reserve slots for sink and local blocks")
         if min(self.heads, self.index_heads, self.theta) <= 0:

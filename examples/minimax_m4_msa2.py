@@ -56,9 +56,13 @@ def last_oracle(layer, q, keys, index_q, index_k):
 
 
 @torch.inference_mode()
-def check(device, directory, full, transport=None):
+def check(device, directory, full, transport=None, *, stage3="torch"):
     torch.manual_seed(1213)
-    config = Config(hot=6) if full else Config(heads=4, index_heads=3, topk=5, hot=3)
+    config = (
+        Config(hot=6, stage3=stage3)
+        if full
+        else Config(heads=4, index_heads=3, topk=5, hot=3, stage3=stage3)
+    )
     n = 2111 if full else 111
     width = 64
     layers = nn.ModuleList(MSA2Layer(i, width, config) for i in range(3)).to(device)
@@ -117,7 +121,11 @@ def check(device, directory, full, transport=None):
             )
         assert pool.stats["misses"] > 0 and pool.stats["evicted"] > 0
         assert pool.stats["submitted"] == pool.stats["finished"] > 0
-        print(json.dumps(dict(mode="full" if full else "small", **pool.stats)))
+        print(
+            json.dumps(
+                dict(mode="full" if full else "small", stage3=stage3, **pool.stats)
+            )
+        )
     finally:
         backend.release(7)
         transport.close()
@@ -129,9 +137,10 @@ if __name__ == "__main__":
     parser.add_argument("--device", default="cuda")
     parser.add_argument("--directory", default=None)
     parser.add_argument("--full", action="store_true")
+    parser.add_argument("--stage3", choices=("torch", "flashmla"), default="torch")
     args = parser.parse_args()
     if "hcu_minimax_m4" not in os.getenv("SGLANG_PLUGINS", "").split(","):
         parser.error("set SGLANG_PLUGINS=hcu_minimax_m4 before importing SGLang")
     load_plugins()
-    check(args.device, args.directory, args.full)
+    check(args.device, args.directory, args.full, stage3=args.stage3)
     print("MSA2_DEMO_PASS")

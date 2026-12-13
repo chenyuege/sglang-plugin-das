@@ -2787,4 +2787,16 @@ python -m unittest discover -s tests -p test_minimax_m4_msa2.py -v
 
 NMZ 双节点验证使用 MFlashKV `a6664ed`，发起端在 gfx938 上调用原生提交、完成内核，目标端用用户态 RoCE 队列对独立 NVMe 临时文件做直接 I/O。1、5、256、270 页的写后回读逐字节相符。三层示例另写出 396 页、回读 1091 页，9 批预取均完成，四个位置与文件后端的选块和误差一致。目标端共记录写 928 页、读 1623 页、错误 0。真实控制器独占模式和内核态 target 仍待单独验证。
 
+### 可选的 FlashMLA Stage 3
+
+在上述 M4 入口下，`Config(stage3="flashmla")` 让每个后端实例直接调用 `flash_mla.msa2_sparse_fwd`。默认值 `torch` 保留原有计算，选块、预取和页回收逻辑共用。运行时变更限于 [配置](../hcu_sglang/layers/attention/msa2/ops.py) 和 [后端分发](../hcu_sglang/layers/attention/msa2/backend.py)，另更新示例和 [专项测试](../tests/test_minimax_m4_msa2.py)。显式选择原生路径后，扩展缺失或启动失败会报错。回退时用 `stage3="torch"` 重新创建后端。
+
+在 gfx938 上使用基于 `master-aicc` 的 FlashMLA 提交 `4cec45a`。按该仓 `MSA2.md` 在匹配的 PyTorch HIP 环境中执行 `bash build_msa2.sh`，让扩展和 Python 入口位于同一包内。然后在本仓运行以下命令。
+
+```bash
+SGLANG_PLUGINS=hcu_minimax_m4 python examples/minimax_m4_msa2.py --full --stage3 flashmla
+```
+
+原生路径接收连续的 FP32 或 BF16 查询、按逻辑块号升序排列的单位缩放 FP8 页、每行至多 128 个互异选块和从零计数的因果位置。内核在设备上查页、做在线 softmax 并聚合后 192 维。独立扩展的 7 组测试与本仓的 10 项专项测试通过。三层文件示例在 2111 个输入 token 和随后三次单步解码中共调用原生路径 405 次。第 3 层四个检查点的选块与双精度参考一致，最大绝对误差小于 3.81e-7。该次复测使用本地文件，上一节的双节点数据对应默认路径。
+
 该实现验证 eager EXTEND 和 DECODE 的组件契约。未覆盖官方 M4 权重加载、整模文本生成、全流程图捕获、生产级前缀复用、跨进程预填充与解码交接或吞吐。

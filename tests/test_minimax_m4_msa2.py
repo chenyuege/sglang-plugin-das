@@ -23,6 +23,13 @@ class TestMSA2(unittest.TestCase):
     def setUp(self):
         torch.manual_seed(1213)
 
+    def test_stage3_config(self):
+        self.assertEqual(Config().stage3, "torch")
+        with self.assertRaisesRegex(ValueError, "stage3"):
+            Config(stage3="unknown")
+        with self.assertRaisesRegex(ValueError, "128 blocks"):
+            Config(stage3="flashmla", topk=129)
+
     def test_partial_rotation_preserves_values(self):
         x = torch.randn(5, 2, 256)
         y = rotate(x, torch.arange(5), 10000.0)
@@ -96,6 +103,35 @@ class TestMSA2(unittest.TestCase):
         self.assertEqual(cache.offsets, [])
 
     @unittest.skipUnless(
+        os.getenv("SGLANG_PLUGINS") == "hcu_minimax_m4"
+        and torch.version.hip
+        and torch.cuda.is_available(),
+        "needs SGLang M4 on HCU",
+    )
+    def test_flashmla_stage3_dispatch(self):
+        from importlib.util import find_spec
+        from types import SimpleNamespace
+
+        if find_spec("flash_mla._msa2") is None:
+            self.skipTest("optional FlashMLA MSA2 extension not built")
+        from flash_mla import msa2_sparse_fwd
+
+        from hcu_sglang.layers.attention.msa2.backend import MSA2Backend
+
+        cfg = Config(stage3="flashmla")
+        backend = MSA2Backend(SimpleNamespace(msa2_config=cfg, msa2_pool=None))
+        self.assertIs(backend.attend, msa2_sparse_fwd)
+        q = torch.randn(1, 8, 256, device="cuda")
+        kv = pack(torch.randn(3, 16, 256, device="cuda"))
+        positions = torch.tensor([84], device="cuda")
+        blocks = torch.tensor([[0, 5, 3]], device="cuda", dtype=torch.int32)
+        ids = torch.tensor([0, 3, 5], device="cuda", dtype=torch.int32)
+        args = q, kv, blocks, positions, ids
+        torch.testing.assert_close(
+            backend.attend(*args), attend(*args), atol=1e-5, rtol=1e-4
+        )
+
+    @unittest.skipUnless(
         torch.version.hip and torch.cuda.is_available(), "requires HCU"
     )
     def test_attention_graph_replay(self):
@@ -154,6 +190,7 @@ class TestMSA2(unittest.TestCase):
         backend = ATTENTION_BACKENDS["hcu_msa2"](
             SimpleNamespace(msa2_config=cfg, msa2_pool=pool)
         )
+        self.assertIs(backend.attend, attend)
 
         def run(reqs, prefix, sizes, decode=False):
             batch = batch_for(device, reqs, prefix, sizes, decode)

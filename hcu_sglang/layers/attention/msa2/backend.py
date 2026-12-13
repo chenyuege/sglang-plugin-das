@@ -35,6 +35,12 @@ class MSA2Backend(AttentionBackend):
     def __init__(self, runner):
         super().__init__()
         self.config = runner.msa2_config
+        if self.config.stage3 == "flashmla":
+            from flash_mla import msa2_sparse_fwd
+
+            self.attend = msa2_sparse_fwd
+        else:
+            self.attend = attend
         self.pool = runner.msa2_pool
         self.states = {}
         self.batch = None
@@ -114,7 +120,9 @@ class MSA2Backend(AttentionBackend):
             for part in range(0, len(selected), 16):
                 tile = slice(part, part + 16)
                 result.append(
-                    attend(q[span][tile], pages, selected[tile], positions[tile], ids)
+                    self.attend(
+                        q[span][tile], pages, selected[tile], positions[tile], ids
+                    )
                 )
             state.length += len(selected)
             state.selected = None
